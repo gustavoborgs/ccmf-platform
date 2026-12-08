@@ -21,14 +21,20 @@ export const voucherCodeSchema = z
   .transform(normalizeVoucherCode)
   .pipe(z.string().regex(VOUCHER_CODE_REGEX, "Use letras, números, hífen ou underscore."));
 
+/**
+ * Cupom opcional. Aceita string/null/undefined e também a ausência da chave
+ * (Server Actions serializam `undefined` omitindo o campo — sem `.optional()`
+ * o Zod 4 responde "Invalid input: expected nonoptional").
+ */
 export const optionalVoucherCodeSchema = z
   .union([z.string(), z.null(), z.undefined()])
+  .optional()
   .transform((value) => {
     if (value == null) return undefined;
     const trimmed = value.trim();
     return trimmed.length > 0 ? trimmed : undefined;
   })
-  .pipe(z.union([voucherCodeSchema, z.undefined()]));
+  .pipe(z.union([voucherCodeSchema, z.undefined()]).optional());
 
 export const VOUCHER_ACTIVE_FILTERS = ["all", "active", "inactive"] as const;
 

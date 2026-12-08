@@ -243,7 +243,8 @@ export function Checkout({
       const result = await createCheckoutAction(wizardRef, {
         registrationId,
         ...input,
-        voucherCode: voucherPreview?.code,
+        // null (não undefined): Server Actions omitem `undefined` na serialização
+        voucherCode: voucherPreview?.code ?? null,
       });
       if (!result.ok) {
         setError(result.error);
