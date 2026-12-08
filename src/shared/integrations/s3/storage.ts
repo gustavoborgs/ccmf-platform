@@ -80,6 +80,34 @@ export async function createPresignedReadUrl(key: string) {
   return { url, key };
 }
 
+/**
+ * Leitura server-side via SDK (SigV4 no header).
+ * Preferir isto no proxy `/api/media` — fetch de URL pré-assinada a partir do
+ * runtime do Railway tem retornado 403 mesmo com objeto existente.
+ */
+export async function getObject(key: string) {
+  const response = await s3().send(
+    new GetObjectCommand({
+      Bucket: env.S3_BUCKET,
+      Key: key,
+    }),
+  );
+
+  if (!response.Body) {
+    throw new Error(`S3 object body missing for key: ${key}`);
+  }
+
+  return {
+    key,
+    body: response.Body,
+    contentType: response.ContentType ?? null,
+    contentLength: response.ContentLength ?? null,
+    etag: response.ETag ?? null,
+    lastModified: response.LastModified ?? null,
+    acceptRanges: response.AcceptRanges ?? null,
+  };
+}
+
 export function getPublicUrl(key: string): string {
   const encodedKey = key.split("/").map(encodeURIComponent).join("/");
   return `/api/media/${encodedKey}`;

@@ -1,10 +1,13 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getMediaCachePolicy, type MediaCachePolicy } from "@/modules/media/service";
-import { createPresignedReadUrl } from "@/shared/integrations/s3/storage";
+import { getObject } from "@/shared/integrations/s3/storage";
 
 /**
  * Proxy de leitura para mídia em bucket S3 privado.
  * O banco continua guardando apenas storageKey; getPublicUrl() aponta para cá.
+ *
+ * Usa GetObject via SDK (não fetch de URL pré-assinada): no runtime do Railway
+ * o fetch outbound da URL assinada vinha falhando com 403 mesmo com o objeto ok.
  */
 
 const CACHE_CONTROL_BY_POLICY: Record<MediaCachePolicy, string> = {
@@ -24,41 +27,45 @@ export async function GET(
     return NextResponse.json({ error: "invalid_media_path" }, { status: 400 });
   }
 
-  const [cachePolicy, { url }] = await Promise.all([
-    getMediaCachePolicy(key),
-    createPresignedReadUrl(key),
-  ]);
-  const s3Response = await fetch(url, { cache: "no-store" });
+  try {
+    const [cachePolicy, object] = await Promise.all([getMediaCachePolicy(key), getObject(key)]);
 
-  if (!s3Response.ok || !s3Response.body) {
+    const headers = new Headers();
+    if (object.contentType) headers.set("content-type", object.contentType);
+    if (object.contentLength != null) headers.set("content-length", String(object.contentLength));
+    if (object.etag) headers.set("etag", object.etag);
+    if (object.lastModified) headers.set("last-modified", object.lastModified.toUTCString());
+    if (object.acceptRanges) headers.set("accept-ranges", object.acceptRanges);
+    headers.set("cache-control", CACHE_CONTROL_BY_POLICY[cachePolicy]);
+
+    return new Response(object.body.transformToWebStream(), {
+      status: 200,
+      headers,
+    });
+  } catch (error) {
+    const status = getS3HttpStatus(error);
+    console.error("[media] fetch failed", {
+      key,
+      status,
+      name: error instanceof Error ? error.name : undefined,
+      message: error instanceof Error ? error.message : String(error),
+    });
+
     return NextResponse.json(
-      { error: s3Response.status === 404 ? "media_not_found" : "media_fetch_failed" },
-      { status: s3Response.status, headers: { "cache-control": "no-store" } },
+      { error: status === 404 ? "media_not_found" : "media_fetch_failed" },
+      { status: status ?? 502, headers: { "cache-control": "no-store" } },
     );
   }
-
-  const headers = new Headers();
-  const contentType = s3Response.headers.get("content-type");
-  const contentLength = s3Response.headers.get("content-length");
-  const etag = s3Response.headers.get("etag");
-  const lastModified = s3Response.headers.get("last-modified");
-  const acceptRanges = s3Response.headers.get("accept-ranges");
-
-  if (contentType) headers.set("content-type", contentType);
-  if (contentLength) headers.set("content-length", contentLength);
-  if (etag) headers.set("etag", etag);
-  if (lastModified) headers.set("last-modified", lastModified);
-  if (acceptRanges) headers.set("accept-ranges", acceptRanges);
-  headers.set("cache-control", CACHE_CONTROL_BY_POLICY[cachePolicy]);
-
-  return new Response(s3Response.body, {
-    status: s3Response.status,
-    headers,
-  });
 }
 
 function isSafeStorageKey(key: string): boolean {
   if (!key || key.startsWith("/") || key.includes("..") || key.includes("\\")) return false;
 
   return ["contests/", "partners/", "blog/"].some((prefix) => key.startsWith(prefix));
+}
+
+function getS3HttpStatus(error: unknown): number | null {
+  if (!error || typeof error !== "object") return null;
+  const metadata = (error as { $metadata?: { httpStatusCode?: number } }).$metadata;
+  return metadata?.httpStatusCode ?? null;
 }
