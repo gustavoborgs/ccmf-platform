@@ -1,8 +1,8 @@
 /** Canais oficiais de contato do CCMF — fonte única para site e e-mails. */
 export const CONTACT = {
   whatsapp: {
-    display: "(43) 98436-9429",
-    e164: "5543984369429",
+    display: "(43) 99912-1861",
+    e164: "5543999121861",
   },
   phone: {
     display: "(43) 99634-4762",
